@@ -314,13 +314,22 @@
   <div class="actions">
     <button class="secondary" onclick="saveDraft()">💾 下書き保存</button>
     <button class="secondary" onclick="clearForm()">🗑 全消去</button>
-    <button onclick="generatePrompt()">📋 指示文を生成</button>
-    <button onclick="downloadJson()" style="background:var(--success);">📥 JSONをダウンロード(Excel自動記入用)</button>
+    <button onclick="downloadJson()" style="background:var(--success);">📥 提出用ファイルを保存</button>
+    <button onclick="shareJson()" id="share-file-btn" style="background:var(--success);display:none;">📤 提出用ファイルを共有(スマホ向け)</button>
+    <button class="secondary" onclick="generatePrompt()">📋 指示文を表示(自分でAIに貼る用)</button>
   </div>
-  <div class="help">「JSONをダウンロード」→「自動記入を実行.command」をダブルクリックすると、記入済みExcelが作成されます。</div>
+  <div class="help">
+    入力が終わったら「提出用ファイルを保存」を押し、保存されたファイルを<strong>そのまま添付して</strong>送ってください。
+    氏名・住所などの個人情報はファイルの中に入ります。ファイル名には氏名は入りません。
+    <strong>入力内容をLINEなどのトークに文字で貼り付けないでください。</strong>
+  </div>
 
   <div id="output-section">
     <h2 style="font-size:1rem;margin:0 0 8px;">生成された指示文</h2>
+    <div class="help" style="margin-bottom:8px;color:var(--danger);font-weight:bold;">
+      ⚠ この指示文には氏名・住所などの個人情報が文字で含まれます。LINEなどのトークには貼り付けないでください。
+      人に送るときは「提出用ファイルを保存」で作ったファイルを添付してください。
+    </div>
     <textarea id="output-text" readonly></textarea>
     <div class="output-actions">
       <button onclick="copyOutput()">📋 クリップボードへコピー</button>
@@ -1406,25 +1415,60 @@ ${facilityText}
   document.getElementById('output-section').scrollIntoView({behavior:'smooth'});
 }
 
-// ========== Excel自動記入用 JSONダウンロード ==========
-// 入力内容をJSONファイルとして保存する。fill_masui.py がこのファイルを読んでExcelに記入する。
-function downloadJson() {
+// ========== 提出用ファイル(Excel自動記入用JSON) ==========
+// 入力内容(個人情報を含む全項目)を1つのJSONファイルにまとめる。
+// fill_masui.py がこのファイルを読んでExcelに記入する。
+// 個人情報がトーク画面に出ないよう、ファイル名には氏名を入れない(日付と時刻だけ)。
+
+// 提出用ファイルを組み立てて返す。氏名が未入力なら警告を出して null を返す。
+function buildSubmitFile() {
   autoSave();
   const d = collectFormData();
-  if (!d.name && !isLater('name')) { toast('氏名は必須です(または「後で記載」)', 'var(--danger)'); return; }
+  if (!d.name && !isLater('name')) { toast('氏名は必須です(または「後で記載」)', 'var(--danger)'); return null; }
   const now = new Date();
-  const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-  const who = (d.name || '氏名未入力').replace(/\s/g, '');
-  const blob = new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
+  const two = n => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}_${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+  const fileName = `麻酔科標榜医_入力データ_${stamp}.json`;
+  return new File([JSON.stringify(d, null, 2)], fileName, { type: 'application/json' });
+}
+
+// 提出用ファイルを端末に保存する(パソコン向け)。
+function downloadJson() {
+  const file = buildSubmitFile();
+  if (!file) return;
+  const url = URL.createObjectURL(file);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `麻酔科標榜医_入力データ_${who}_${ymd}.json`;
+  a.download = file.name;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast('✓ JSONをダウンロードしました');
+  toast('✓ 提出用ファイルを保存しました。このファイルを添付して送ってください');
+}
+
+// 提出用ファイルを共有メニューから直接送る(スマホ向け)。
+// 共有メニューを閉じただけの場合(AbortError)は何もしない。
+async function shareJson() {
+  const file = buildSubmitFile();
+  if (!file) return;
+  try {
+    await navigator.share({ files: [file] });
+  } catch (e) {
+    if (e.name !== 'AbortError') toast('共有できませんでした。「提出用ファイルを保存」を使ってください', 'var(--danger)');
+  }
+}
+
+// ファイルの共有に対応している端末だけ、共有ボタンを表示する。
+function setupShareButton() {
+  try {
+    const probe = new File(['{}'], 'probe.json', { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [probe] })) {
+      document.getElementById('share-file-btn').style.display = '';
+    }
+  } catch (e) {
+    // 対応していない端末では共有ボタンを出さない
+  }
 }
 
 async function copyOutput() {
@@ -1444,6 +1488,7 @@ async function copyOutput() {
 window.addEventListener('DOMContentLoaded', () => {
   initDropdowns();
   refreshProfileSelect();
+  setupShareButton();
   const loaded = loadDraft();
   // loadDraftがfalse(下書きなし)の場合も静的フィールドにチェックボックスを注入
   if (!loaded) attachAllStaticToggles();
