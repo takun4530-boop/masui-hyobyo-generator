@@ -315,7 +315,9 @@
     <button class="secondary" onclick="saveDraft()">💾 下書き保存</button>
     <button class="secondary" onclick="clearForm()">🗑 全消去</button>
     <button onclick="generatePrompt()">📋 指示文を生成</button>
+    <button onclick="downloadJson()" style="background:var(--success);">📥 JSONをダウンロード(Excel自動記入用)</button>
   </div>
+  <div class="help">「JSONをダウンロード」→「自動記入を実行.command」をダブルクリックすると、記入済みExcelが作成されます。</div>
 
   <div id="output-section">
     <h2 style="font-size:1rem;margin:0 0 8px;">生成された指示文</h2>
@@ -373,7 +375,7 @@ const FACILITIES = [
     "phone": "06-6170-1070",
     "supervisor": "前田 琢磨",
     "program_director": "前田 琢磨",
-    "total_cases": ""
+    "total_cases": "1965症例(2022年度)"
   },
   {
     "name": "国立研究開発法人国立成育医療研究センター",
@@ -383,7 +385,7 @@ const FACILITIES = [
     "phone": "03-3416-0181",
     "supervisor": "糟谷 周吾",
     "program_director": "糟谷 周吾",
-    "total_cases": "1965症例(2022年度)"
+    "total_cases": "6245症例(2022年度)"
   },
   {
     "name": "地方独立行政法人 神奈川県立病院機構 神奈川県立こども医療センター",
@@ -943,7 +945,16 @@ function addFacility(data = {}) {
     supervisor_name: data.supervisor_name || '',
     supervisor_cert_no: data.supervisor_cert_no || '',
     facility_total_cases: data.facility_total_cases || '',
-    program_director: data.program_director || ''
+    program_director: data.program_director || '',
+    // ↓ Excel自動記入(fill_masui.py)用の追加項目
+    director_name: data.director_name || '',
+    proof_date: data.proof_date || '',
+    department_name: data.department_name || '麻酔科',
+    responsible_role: data.responsible_role || '',
+    responsible_employment: data.responsible_employment || '常勤',
+    responsible_cert_no: data.responsible_cert_no || '',
+    cases_from: data.cases_from || '',
+    cases_to: data.cases_to || ''
   });
   renderFacilities();
 }
@@ -1038,6 +1049,33 @@ function renderFacilities() {
         <input type="text" class="${f.facility_idx !== '' ? 'auto-filled' : ''}" value="${escapeAttr(f.facility_total_cases)}" oninput="updateFacility(${idx}, 'facility_total_cases', this.value)"></label>
       <label><span class="label-text">研修責任者</span>
         <input type="text" class="${f.facility_idx !== '' ? 'auto-filled' : ''}" value="${escapeAttr(f.program_director)}" oninput="updateFacility(${idx}, 'program_director', this.value)"></label>
+
+      <strong style="font-size:0.85rem;display:block;margin-top:8px;">■ Excel自動記入用の追加項目(別紙第2)</strong>
+      <label><span class="label-text">病院長名</span>
+        <input type="text" value="${escapeAttr(f.director_name)}" oninput="updateFacility(${idx}, 'director_name', this.value)"></label>
+      <label><span class="label-text">証明日(空欄なら修練期間の最終日)</span>
+        <input type="date" value="${escapeAttr(f.proof_date)}" oninput="updateFacility(${idx}, 'proof_date', this.value)"></label>
+      <div class="row">
+        <label><span class="label-text">麻酔部門の名称</span>
+          <input type="text" value="${escapeAttr(f.department_name || '麻酔科')}" oninput="updateFacility(${idx}, 'department_name', this.value)"></label>
+        <label><span class="label-text">麻酔部門 責任者の役職</span>
+          <input type="text" value="${escapeAttr(f.responsible_role)}" oninput="updateFacility(${idx}, 'responsible_role', this.value)"></label>
+      </div>
+      <div class="row">
+        <label><span class="label-text">責任者の常勤・非常勤</span>
+          <select onchange="updateFacility(${idx}, 'responsible_employment', this.value)">
+            <option ${f.responsible_employment !== '非常勤' ? 'selected' : ''}>常勤</option>
+            <option ${f.responsible_employment === '非常勤' ? 'selected' : ''}>非常勤</option>
+          </select></label>
+        <label><span class="label-text">責任者の認定番号(指導医と同じなら空欄可)</span>
+          <input type="text" value="${escapeAttr(f.responsible_cert_no)}" oninput="updateFacility(${idx}, 'responsible_cert_no', this.value)"></label>
+      </div>
+      <div class="row">
+        <label><span class="label-text">年間症例数の対象期間(開始)</span>
+          <input type="date" value="${escapeAttr(f.cases_from)}" oninput="updateFacility(${idx}, 'cases_from', this.value)"></label>
+        <label><span class="label-text">年間症例数の対象期間(終了)</span>
+          <input type="date" value="${escapeAttr(f.cases_to)}" oninput="updateFacility(${idx}, 'cases_to', this.value)"></label>
+      </div>
     `;
     container.appendChild(div);
     if (f.period_start) updateMonthWarekiById(`fac_s_${idx}`, f.period_start);
@@ -1049,7 +1087,9 @@ function renderFacilities() {
       'name','name_kana','postal_code','phone','address',
       'period_start','period_end','case_count','or_count','machine_count',
       'work_hours','employment','supervisor_name','supervisor_cert_no',
-      'facility_total_cases','program_director'
+      'facility_total_cases','program_director',
+      'director_name','proof_date','department_name','responsible_role',
+      'responsible_employment','responsible_cert_no','cases_from','cases_to'
     ];
     inputs.forEach((el, i) => {
       const fieldName = fields[i];
@@ -1364,6 +1404,27 @@ ${facilityText}
   document.getElementById('output-text').value = prompt;
   document.getElementById('output-section').classList.add('show');
   document.getElementById('output-section').scrollIntoView({behavior:'smooth'});
+}
+
+// ========== Excel自動記入用 JSONダウンロード ==========
+// 入力内容をJSONファイルとして保存する。fill_masui.py がこのファイルを読んでExcelに記入する。
+function downloadJson() {
+  autoSave();
+  const d = collectFormData();
+  if (!d.name && !isLater('name')) { toast('氏名は必須です(または「後で記載」)', 'var(--danger)'); return; }
+  const now = new Date();
+  const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+  const who = (d.name || '氏名未入力').replace(/\s/g, '');
+  const blob = new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `麻酔科標榜医_入力データ_${who}_${ymd}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('✓ JSONをダウンロードしました');
 }
 
 async function copyOutput() {
